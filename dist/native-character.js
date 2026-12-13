@@ -3,8 +3,8 @@ import * as THREE from './vendor/three.module.js';
 import { parsePos } from './native-combat.js';
 import { createHairSprings, validateHairRig } from './hair-springs.js';
 import {createProportionalRig,validateProportionalRig} from './proportional-rig.js';
-import {configureSourceMaterial} from './character-materials.js?v=20261209-vertex-tint-channel';
-import {createSkirtRig,validateSkirtRig} from './skirt-rig.js?v=20261206-jump';
+import {configureSourceMaterial} from './character-materials.js?v=20261213-doubao-detail';
+import {createSkirtRig,validateSkirtRig} from './skirt-rig.js?v=20261213-doubao-clearance';
 import {createSkirtCollision,validateSkirtCollision} from './skirt-collision.js?v=20261206-short-hem-limit';
 
 // Original SKC skin + BNC rest skeleton + BANIM frame data. No procedural body.
@@ -217,6 +217,178 @@ function createSkinVisual(skin,path,{enhanced=false,loadTextures=true}={}){
   return {mesh,ready,secondaryMotion:null,proportionalRig:null,skirtRig:null,skirtCollision:null,dispose(){this.skirtCollision?.dispose();this.skirtRig?.dispose();this.secondaryMotion?.dispose();this.proportionalRig?.dispose();dispose();}};
 }
 
+// Sparse bind-space poses owned by this visual, never by the shared asset.
+function createGripPose(mesh,rig,spec){
+  const {bone,anchor,handle,blade}=spec;
+  const valid=(v,n)=>Array.isArray(v)&&v.length===n&&v.every(Number.isFinite);
+  const invalid=()=>{throw new Error('Invalid visual grip pose');};
+  if(!rig||!Number.isInteger(bone)||!rig.bones[bone]||!valid(anchor,3)||!valid(handle,3))invalid();
+  if(blade&&(!valid(blade.right?.anchor,3)||!valid(blade.left?.anchor,3)||!valid(blade.left?.basis,9)
+    ||!Number.isInteger(blade.left.bone)||!rig.bones[blade.left.bone]?.parent?.parent||!rig.bones[bone].parent?.parent))invalid();
+  function fingers(indices,poses){
+    if(!Array.isArray(indices)||!indices.every(i=>Number.isInteger(i)&&i>=0&&i<mesh.geometry.attributes.position.count))invalid();
+    const changes=['position','normal'].map(name=>{
+      const attr=mesh.geometry.attributes[name],open=indices.flatMap(j=>[attr.getX(j),attr.getY(j),attr.getZ(j)]);
+      const values=poses.map(p=>p[name+'s']);
+      if(!values.every(v=>valid(v,open.length)))invalid();
+      return {attr,open,values};
+    });
+    let mode=-1,amount=0;
+    return (next,t=1)=>{
+      if(next===mode&&amount===t)return;
+      mode=next;amount=t;
+      for(const {attr,open,values} of changes){
+        const to=values[mode]||open;
+        for(let i=0;i<indices.length;i++){
+          const k=3*i;
+          attr.setXYZ(indices[i],open[k]+(to[k]-open[k])*t,open[k+1]+(to[k+1]-open[k+1])*t,open[k+2]+(to[k+2]-open[k+2])*t);
+        }
+        attr.needsUpdate=true;
+      }
+    };
+  }
+  const closeRight=fingers(spec.indices,blade?[spec,blade.right]:[spec]);
+  const closeLeft=blade&&fingers(blade.left.indices,[blade.left]);
+  const palm=new THREE.Vector3().fromArray(anchor).applyMatrix4(rig.skeleton.boneInverses[bone]);
+  const axisPoint=new THREE.Vector3().fromArray(handle),delta=new THREE.Vector3(),current=new THREE.Vector3();
+  const bladePalm=blade&&new THREE.Vector3().fromArray(blade.right.anchor).applyMatrix4(rig.skeleton.boneInverses[bone]);
+  const support=blade&&createBladeSupport(rig,blade.left,rig.bones[bone]);
+  const primary=new THREE.Vector3(),secondary=new THREE.Vector3();
+  let paired=false;
+  return {
+    bone,
+    equip(held,weapon,modelId){
+      paired=!!blade&&held&&weapon==='blade';
+      if(paired){
+        if(modelId==='collection-butterfly-blade'){
+          primary.set(-.02,-1.36,-.015);secondary.set(-.02,1.35,-.015);
+        }else{
+          primary.set(.17,1.42,-.03);secondary.set(.42,4.13,-.03);
+        }
+      }
+      closeRight(!held?-1:paired?1:0);
+      if(!paired)closeLeft?.(-1);
+    },
+    align(target,pivot,host){
+      // Keep the authored slide for one-handed clips. With both hands on a
+      // blade anchor to the displayed handle, even when its dummy slides.
+      const reference=paired&&host!==pivot?target:pivot.matrixWorld;
+      delta.copy(paired?bladePalm:palm).applyMatrix4(rig.bones[bone].matrixWorld)
+        .sub(current.copy(paired?primary:axisPoint).applyMatrix4(reference));
+      target.setPosition(current.setFromMatrixPosition(target).add(delta));
+    },
+    support(matrix,pivot,nativeBones){
+      if(!paired)return;
+      closeLeft(0,support(matrix,secondary,pivot,nativeBones));
+      rig.skeleton.update();
+    }
+  };
+}
+
+// Two-link IK in the prop frame. The original skeleton still drives combat,
+// release timing and the blade orientation; only display rotations change.
+function createBladeSupport(rig,spec,otherHand){
+  const {bones,skeleton}=rig,hand=bones[spec.bone],fore=hand.parent,upper=fore.parent;
+  const bind=skeleton.boneInverses[spec.bone].clone().invert();
+  const basis=new THREE.Matrix3().set(...spec.basis);
+  const rotation=new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().setFromMatrix3(basis));
+  const handBind=new THREE.Quaternion().setFromRotationMatrix(bind);
+  const wristOffset=new THREE.Vector3().setFromMatrixPosition(bind).sub(new THREE.Vector3().fromArray(spec.anchor)).applyQuaternion(rotation);
+  const l1=fore.position.length(),l2=hand.position.length();
+  const inverse=new THREE.Matrix4(),toWorld=new THREE.Quaternion(),handQ=new THREE.Quaternion();
+  const shoulder=new THREE.Vector3(),wrist=new THREE.Vector3(),elbow=new THREE.Vector3(),reach=new THREE.Vector3();
+  const tmp=new THREE.Vector3(),axis=new THREE.Vector3(),turn=new THREE.Quaternion(),parentQ=new THREE.Quaternion();
+  const outward=new THREE.Vector3(),pole=new THREE.Vector3();
+  const foreBind=new THREE.Quaternion().setFromRotationMatrix(skeleton.boneInverses[bones.indexOf(fore)].clone().invert());
+  const frame=new THREE.Matrix4(),desired=new THREE.Quaternion();
+  const otherArm=new THREE.Line3(),away=new THREE.Vector3(),sample=new THREE.Vector3();
+  const gripPoint=new THREE.Vector3();
+  function clearance(t){
+    sample.lerpVectors(elbow,wrist,t);
+    otherArm.closestPointToPoint(sample,true,tmp);
+    away.subVectors(sample,tmp);
+    const gap=away.length();
+    return (1-THREE.MathUtils.smoothstep(gap,1,2.1))/Math.max(.35,gap);
+  }
+  const yAxis=new THREE.Vector3(0,1,0);
+  function pointAt(joint,child,from,to,weight){
+    axis.subVectors(to,from).normalize().applyQuaternion(toWorld);
+    joint.getWorldQuaternion(turn);
+    tmp.copy(child.position).normalize().applyQuaternion(turn);
+    joint.parent.getWorldQuaternion(parentQ).invert();
+    const target=parentQ.multiply(handQ.setFromUnitVectors(tmp,axis)).multiply(turn);
+    joint.quaternion.slerp(target,weight);
+    joint.updateMatrixWorld(true);
+  }
+  const neutral=foreBind.clone().invert().multiply(handBind);
+  function limitWrist(weight){
+    const bend=neutral.angleTo(hand.quaternion);
+    if(bend>1.63){
+      hand.quaternion.slerp(neutral,1-1.63/bend);
+    }
+    hand.updateMatrixWorld(true);
+    return weight;
+  }
+  return (matrix,anchor,pivot,nativeBones)=>{
+    const gap=nativeBones[spec.bone].getWorldPosition(tmp).applyMatrix4(inverse.copy(pivot.matrixWorld).invert()).length();
+    const contact=1-THREE.MathUtils.smoothstep(gap,5.25,8.25);
+    if(!contact)return limitWrist(0);
+    inverse.copy(matrix).invert();
+    toWorld.setFromRotationMatrix(frame.extractRotation(matrix));
+    upper.getWorldPosition(shoulder).applyMatrix4(inverse);
+    // Bias the elbow away from the chest using the shoulder line, not a
+    // fixed world axis. Preserve the pole of the animated arm when possible.
+    outward.subVectors(shoulder,otherHand.parent.parent.getWorldPosition(tmp).applyMatrix4(inverse)).normalize();
+    fore.getWorldPosition(pole).applyMatrix4(inverse).sub(shoulder).addScaledVector(outward,3.8);
+    // Keep the forearms on separate sides of the prop in crossing poses.
+    otherHand.parent.getWorldPosition(otherArm.start).applyMatrix4(inverse);
+    otherHand.getWorldPosition(otherArm.end).applyMatrix4(inverse);
+    gripPoint.copy(anchor);
+    gripPoint.y-=.52*THREE.MathUtils.smoothstep(shoulder.distanceTo(anchor),l1+l2-.25,l1+l2+1)*THREE.MathUtils.smoothstep(anchor.y-shoulder.y,4,8);
+    const raised=THREE.MathUtils.smoothstep(anchor.y-shoulder.y,3,8);
+    pole.z+=4.8-8*raised;
+    let angle=0,length;
+    wrist.copy(gripPoint);
+    for(let i=0;i<5;i++){
+      length=reach.subVectors(wrist,shoulder).length();
+      reach.normalize();
+      const distance=THREE.MathUtils.clamp(length,Math.abs(l1-l2)+.01,l1+l2-.005);
+      const along=(distance*distance+l1*l1-l2*l2)/(2*distance);
+      elbow.copy(pole).addScaledVector(reach,-pole.dot(reach)).normalize()
+        .multiplyScalar(Math.sqrt(Math.max(0,l1*l1-along*along))).add(shoulder).addScaledVector(reach,along);
+      if(i===4){
+        wrist.copy(shoulder).addScaledVector(reach,distance);
+        break;
+      }
+      // Deflect the elbow and rotate the palm around the handle if the
+      // animated right forearm would intersect the approaching left arm.
+      const push=clearance(.62);
+      pole.addScaledVector(away,3*push);
+      const near=clearance(.91);
+      const x=elbow.x-gripPoint.x+away.x*near*5;
+      const z=elbow.z-gripPoint.z+away.z*near*5;
+      angle=-Math.atan2(z,x)-.28+raised*.19;
+      wrist.copy(wristOffset).applyAxisAngle(yAxis,angle).add(gripPoint);
+    }
+    const weight=contact*(1-THREE.MathUtils.smoothstep(length,l1+l2-.02,l1+l2+2.3));
+    if(!weight)return limitWrist(0);
+    pointAt(upper,fore,shoulder,elbow,weight);
+    pointAt(fore,hand,elbow,wrist,weight);
+    // Distribute axial twist up the forearm without moving the wrist.
+    desired.setFromAxisAngle(yAxis,angle).multiply(rotation).premultiply(toWorld);
+    turn.copy(desired).multiply(foreBind);
+    tmp.copy(hand.position).normalize().applyQuaternion(turn);
+    axis.copy(hand.position).normalize().applyQuaternion(fore.getWorldQuaternion(parentQ));
+    turn.premultiply(handQ.setFromUnitVectors(tmp,axis));
+    fore.quaternion.slerp(upper.getWorldQuaternion(parentQ).invert().multiply(turn),.61*weight);
+    fore.updateMatrixWorld(true);
+    fore.getWorldQuaternion(parentQ).invert();
+    handQ.copy(desired).multiply(handBind).premultiply(parentQ);
+    hand.quaternion.slerp(handQ,weight);
+    return limitWrist(weight);
+  };
+}
+
 export function createNativeCharacter(data,options={}){
   const {scale=.08,inPlace=true,interpolate=true,loadTextures=true}=options;
   // Actor-local override: never mutate cached animations shared by opponents.
@@ -253,10 +425,28 @@ export function createNativeCharacter(data,options={}){
       const index=boneNodes.indexOf(parent);
       if(index>=0){socketOffset.setFromMatrixPosition(rig.bones[index].matrixWorld).sub(socketPosition.setFromMatrixPosition(parent.matrixWorld));target.setPosition(socketPosition.setFromMatrixPosition(host.matrixWorld).add(socketOffset));}
     }
+    const grip=visuals.get(appearance)?.grip;
+    if(grip&&!rig.restPose&&(name==='d_wpnR'||name==='d_wpnRP')){
+      const pivot=resolve('d_wpnRP');
+      if(pivot?.parent===boneNodes[grip.bone]&&(host===pivot||host.parent===pivot))grip.align(target.copy(host.matrixWorld),pivot,host);
+    }
     return target;
   }
   function syncVisualAttachments(){
     const rig=visuals.get(appearance)?.proportionalRig;
+    const grip=visuals.get(appearance)?.grip;
+    if(grip){
+      const pivot=resolve('d_wpnRP');
+      let active=null;
+      if(!rig.restPose&&pivot?.parent===boneNodes[grip.bone])for(const [model,entry] of visualAttachments){
+        if(!model.parent||!model.visible)continue;
+        if(dummyNodes.includes(model.parent))entry.name=model.parent.name;
+        const host=resolve(entry.name);
+        if(host===pivot||(entry.name==='d_wpnR'&&host?.parent===pivot)){active=entry;break;}
+      }
+      grip.equip(!!active,active?.weapon,active?.modelId);
+      if(active?.weapon==='blade')grip.support(getVisualAttachmentMatrix('d_wpnR',socketTarget),pivot,boneNodes);
+    }
     for(const [model,entry]of visualAttachments){
       if(!model.parent){visualAttachments.delete(model);continue;}
       if(dummyNodes.includes(model.parent))entry.name=model.parent.name;
@@ -269,7 +459,10 @@ export function createNativeCharacter(data,options={}){
       if(model.parent!==socket)socket.add(model);socket.updateMatrixWorld(true);
     }
   }
-  function registerVisualAttachment(model,name){visualAttachments.set(model,{name});syncVisualAttachments();return model;}
+  function registerVisualAttachment(model,name,weapon,modelId=model.name){
+    visualAttachments.set(model,{name,weapon,modelId});
+    syncDisplayRig();syncVisualAttachments();return model;
+  }
   nativeSpace.rotation.x=-Math.PI/2;nativeSpace.scale.setScalar(scale);
   const animationState={pose:null,time:0,rate:1,loop:false,finished:false,external:false};
   const qa=new THREE.Quaternion(),qb=new THREE.Quaternion(),positionA=new THREE.Vector3(),positionB=new THREE.Vector3();
@@ -432,6 +625,7 @@ export function createNativeCharacter(data,options={}){
           if(asset.skin.skirtRig){visual.skirtRig=createSkirtRig({spec:asset.skin.skirtRig,bones:displayBones,baseSkeleton:displaySkeleton,meshSpace:nativeSpace,restPose:()=>visual.proportionalRig?.restPose});displaySkeleton=visual.skirtRig.skeleton;}
           if(asset.skin.secondaryMotion)visual.secondaryMotion=createHairSprings({rig:asset.skin.secondaryMotion,nativeBones:displayBones,nativeSkeleton:displaySkeleton,root:group});
           visual.mesh.bind(visual.secondaryMotion?.skeleton||displaySkeleton,bindMatrix);visual.mesh.normalizeSkinWeights();
+          if(asset.skin.gripPose)visual.grip=createGripPose(visual.mesh,visual.proportionalRig,asset.skin.gripPose);
           if(asset.skin.skirtCollision)visual.skirtCollision=createSkirtCollision({spec:asset.skin.skirtCollision,mesh:visual.mesh,bones:displayBones,restPose:()=>visual.proportionalRig?.restPose});
         }catch(error){visual.dispose();throw error;}
         try{await visual.ready;}catch(error){visual.dispose();throw error;}

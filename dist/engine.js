@@ -628,7 +628,7 @@ export class MeteorGame {
         // Qiankun starts at the palm grips; its pose binding then seats the
         // blade in the sheath for closed/return phases.
         f.character.getAttachment(`d_wpn${hand}${name === 'qiankun' ? 'P' : ''}`).add(model);
-        f.character.registerVisualAttachment?.(model,`d_wpn${hand}${name === 'qiankun' ? 'P' : ''}`);
+        f.character.registerVisualAttachment?.(model,`d_wpn${hand}${name === 'qiankun' ? 'P' : ''}`,name,ids[i]);
       }
       f.weaponModels = models; f.weaponModel = models[0];
       if (name === 'qiankun') f.weaponPoseUnsubscribe = bindQiankunGrip(f, f.combat.data||this.combatData, profile?.manifest||gripManifest);

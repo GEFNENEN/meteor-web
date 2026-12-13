@@ -14,6 +14,7 @@ export function configureSourceMaterial(material,spec){
   const localTint=material.vertexColors&&Array.isArray(tint)&&tint.length===3&&tint.every(Number.isFinite);
   // One attribute can carry several independent Blender masks; the descriptor
   // names which channel this slot reads (R by default, G for the neck rim).
+  const preserveDark=localTint&&spec.preserveDarkDetail===true;
   const tintChannel=['r','g','b'].includes(spec.vertexColorChannel)?spec.vertexColorChannel:'r';
   // A Blender Mix Shader between the Principled surface and an Emission of the
   // same colour is not a colour change, it is a flat fill in the masked zone.
@@ -24,7 +25,7 @@ export function configureSourceMaterial(material,spec){
     material.emissiveIntensity=Number.isFinite(spec.emissiveIntensity)?Math.max(0,spec.emissiveIntensity):1;
   }
   if(spec.normalEncoding!=='unity-rg-or-ag'&&spec.roughnessChannel!=='r'&&!localTint&&!maskedEmission)return;
-  material.customProgramCacheKey=()=>`source-material:${spec.normalEncoding||'rgb'}:${spec.roughnessChannel||'g'}:${localTint?`tint-${tintChannel}`:'color'}:${maskedEmission?`emit-${tintChannel}`:'solid'}`;
+  material.customProgramCacheKey=()=>`source-material:${spec.normalEncoding||'rgb'}:${spec.roughnessChannel||'g'}:${localTint?`tint-${tintChannel}${preserveDark?'-detail':''}`:'color'}:${maskedEmission?`emit-${tintChannel}`:'solid'}`;
   material.onBeforeCompile=shader=>{
     if(maskedEmission){
       shader.fragmentShader=shader.fragmentShader.replace(
@@ -41,9 +42,14 @@ export function configureSourceMaterial(material,spec){
       // Blend the local skin tone after sampling the unmodified source map. The
       // channel stores the original Blender attribute weight for this slot.
       shader.uniforms.sourceLocalTint={value:new THREE.Vector3().fromArray(tint)};
+      // Green protects dark linework under the skin tint. Test the sampled
+      // texel so an antialiased brow keeps its shape across triangle edges.
+      const amount=preserveDark
+        ? 'vColor.r * mix(1.0, smoothstep(0.15, 0.64, diffuseColor.r), vColor.g)'
+        : 'vColor.'+tintChannel;
       shader.fragmentShader='uniform vec3 sourceLocalTint;\n'+shader.fragmentShader.replace(
         '#include <color_fragment>',
-        `diffuseColor.rgb = mix( diffuseColor.rgb, sourceLocalTint, vColor.${tintChannel} );`,
+        `diffuseColor.rgb = mix( diffuseColor.rgb, sourceLocalTint, ${amount} );`,
       );
     }
     if(spec.normalEncoding==='unity-rg-or-ag'){

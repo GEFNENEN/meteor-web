@@ -7,7 +7,7 @@ export const NATIVE_APPEARANCES=Object.freeze({
   'liuchao-yuzuha':Object.freeze({id:'liuchao-yuzuha',label:'琉潮-四',characterId:0,assetPath:'./assets/enhanced/liuchao-yuzuha/',assetRevision:'liuchao-yuzuha-57749c61dd40'}),
   original:Object.freeze({id:'original',label:'原版人物',characterId:null}),
   hutao:Object.freeze({id:'hutao',label:'YS-胡桃 · 模型适配',characterId:0,assetPath:'./assets/enhanced/hutao/'}),
-  doubao:Object.freeze({id:'doubao',label:'豆包',characterId:0,assetPath:'./assets/enhanced/doubao/',assetRevision:'doubao-9f831401eafe'}),
+  doubao:Object.freeze({id:'doubao',label:'豆包',characterId:0,assetPath:'./assets/enhanced/doubao/',assetRevision:'doubao-ee2d365fdb30'}),
   ganyu:Object.freeze({id:'ganyu',label:'甘雨 · 模型适配',characterId:0,assetPath:'./assets/enhanced/ganyu/'}),
   yaemiko:Object.freeze({id:'yaemiko',label:'八重神子 · 模型适配',characterId:0,assetPath:'./assets/enhanced/yaemiko/'}),
   shogun:Object.freeze({id:'shogun',label:'雷电将军 · 模型适配',characterId:0,assetPath:'./assets/enhanced/shogun/'}),

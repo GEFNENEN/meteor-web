@@ -13,17 +13,17 @@
     "wardrobe": true
   },
   "stats": {
-    "vertices": 136041,
-    "triangles": 190441,
+    "vertices": 137377,
+    "triangles": 191025,
     "sourceVertices": 995460,
     "sourceTriangles": 1991065,
     "bones": 42,
     "nativeBones": 30,
     "secondaryBones": 0,
-    "materials": 5,
+    "materials": 6,
     "textures": 3,
     "parts": {
-      "豆包 · 人物与上衣": 164577,
+      "豆包 · 人物与上衣": 165161,
       "豆包 · 独立褶裙": 25864
     }
   },
@@ -32,7 +32,10 @@
     "provisional": true,
     "hairPhysics": false,
     "clothPhysics": false,
-    "clothCollision": true
+    "clothCollision": true,
+    "visualFit": "Rigid jaw and smooth neck weights, right-hand grip corrective, shared waistband weights and hem clearance.",
+    "surfaceRepair": "Closed both forearm openings with skinned triangles. Separate skin shading around eyes, brows and neck.",
+    "blade": "Paired palm targets, separate finger flexion and continuous support-arm IK on the display skeleton."
   },
   "provenance": {
     "sourceArchive": "assets/source/doubao/豆包.blend",
